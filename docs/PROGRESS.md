@@ -5,8 +5,15 @@
 
 ## 현재 위치
 
-- **진행 중**: Stage 4. 메시지 포맷 & 테스트 (① 개념 설명 전)
-- **다음 할 일**: Stage 4 개념 설명 → JSON 이벤트 송수신 + 통합 테스트
+- **진행 중**: Stage 4. 메시지 포맷 & 테스트 (② 코드 적용 — 개념 설명 완료, 2026-12-07)
+- **다음 할 일**: Part A(과제 1~5) → Part B(과제 6) → 코드 리뷰 → 문제 출제
+  - 환경 확인: 메인 클래스패스는 **Jackson 3만** 있음 → `JacksonJsonSerializer`/`JacksonJsonDeserializer` 사용 (구 `JsonSerializer`는 Jackson 2용). 테스트엔 `@EmbeddedKafka`(spring-kafka-test), Awaitility 4.3 있음. Testcontainers는 없음
+  - 과제 1: `stage4.event.OrderCreatedEvent` record (eventId, orderId, productName, quantity, price, occurredAt)
+  - 과제 2: `Stage4KafkaConfig` — `stage4-orders` 토픽(파티션 3)
+  - 과제 3: `OrderEventProducer` — 전역 설정은 그대로 두고 Stage 4만 JSON. `new KafkaTemplate<>(producerFactory, Map.of(VALUE_SERIALIZER_CLASS_CONFIG, JacksonJsonSerializer.class))`를 **Bean이 아닌 필드로** (Bean으로 만들면 Boot 기본 KafkaTemplate이 사라져 Stage 2 깨짐). key=orderId, future 반환. `POST /orders`
+  - 과제 4: `OrderEventConsumer` — `@KafkaListener(properties = {...})`로 이 리스너만 `JacksonJsonDeserializer` + trusted packages. `ReceivedOrderStore`(스레드 안전 리스트)에 저장
+  - 과제 5: Kafka UI에서 value(JSON)와 headers(`__TypeId__`) 확인
+  - 과제 6: `@EmbeddedKafka` + `@SpringBootTest(properties = "spring.kafka.bootstrap-servers=${spring.embedded.kafka.brokers}")` + Awaitility로 발행→수신 검증. Docker Kafka 끈 상태로도 통과해야 함 (MySQL은 필요)
 - **Stage 3 남은 정리**: 그룹 B 리스너에서 `Acknowledgment ack` 파라미터와 `ack.acknowledge()` 제거 (남아 있으면 그룹 B 메시지가 계속 에러 후 스킵됨)
 
 ---

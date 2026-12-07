@@ -5,14 +5,28 @@
 
 ## 현재 위치
 
-- **진행 중**: Stage 3. Consumer 기초 (② 코드 적용 — 개념 설명 완료, 2026-11-26)
-- **다음 할 일**: 과제 3·4 → 코드 리뷰 → 문제 출제 (과제 0~2 완료, 2026-11-27)
-  - 과제 2 결과 해석 시 오개념: "두 그룹이 10개를 나눠 가진다" → 실제 로그는 **두 그룹이 각각 10개 전부** 수신(user5가 A·B 둘 다). 나눠 갖는 건 **같은 그룹 안의 컨슈머끼리** → 과제 3에서 확인. 채점 때 다시 짚기
-  - 과제 0: `spring.kafka.consumer` 설정 (StringDeserializer, `auto-offset-reset: earliest` — 왜 earliest인지 생각)
-  - 과제 1: `com.kafkastudy.stage3` — `stage2-messages`를 구독하는 리스너(group `stage3-group-a`), `ConsumerRecord`로 key/partition/offset/value/스레드명 로그
-  - 과제 2: 같은 토픽, 다른 그룹(`stage3-group-b`) 리스너 추가 → 둘 다 받는지 비교
-  - 과제 3: 앱 2개 실행(8080, 8081) → `partitions assigned` 로그로 리밸런싱 관찰 → 하나 종료 후 재할당 관찰 (토픽 파티션 5개)
-  - 과제 4: 수동 커밋 — 별도 컨테이너 팩토리 Bean(`AckMode.MANUAL`, 이름은 `kafkaListenerContainerFactory` 피하기) + `Acknowledgment.acknowledge()`
+- **진행 중**: Stage 3. Consumer 기초 (④ 문제 풀이 — 과제 0~4 리뷰 완료, 문제 출제, 2026-12-07)
+- **다음 할 일**: 필수 수정(그룹 B를 기본 팩토리로 복귀) → 문제 Q1~Q3(+보너스 Q4) → 채점 → Stage 4
+- **Stage 3 문제 (출제됨, 미제출)**
+  - Q1 🔮 그룹 A에서 `ack.acknowledge()`를 주석 처리 → 메시지 3개 → (a) 실행 중 4번째 메시지는 받나? (b) 앱 재시작하면?
+  - Q2 💬 (a) 처리 전에 커밋 후 처리 중 죽음 (b) 처리 후 커밋 전에 죽음 → 각각 유실/중복? 이름은? (c) 기본 BATCH에서 poll 100건 중 50번째에서 죽으면?
+  - Q3 🔮 그룹 B `@KafkaListener(concurrency = "3")`, 앱 1개 → 파티션 5개 배분과 스레드 이름은? `"6"`이면?
+  - Q4 (보너스) 💬 8080 앱 실행 중 `MessageProducerTest`(@SpringBootTest)를 돌리면 그룹 A·B에 무슨 일이?
+
+---
+
+## Stage 3. Consumer 기초 — 🔄 진행 중
+
+**결과물**: `stage3/consumer/MessageConsumer`(그룹 A·B 리스너, `ConsumerRecord`로 로그), `stage3/config/Stage3KafkaConsumerConfig`(`stage3KafkaListenerContainerFactory`, AckMode.MANUAL), yaml consumer 설정(`auto-offset-reset: earliest`)
+
+**과제 채점 (2026-12-07)**
+| # | 과제 | 결과 | 피드백 |
+|---|---|---|---|
+| 2 | 다른 그룹 비교 | ○(해석 정정) | 동작 정상. 해석 오개념 "나눠 가진다" → 실제는 **두 그룹이 각각 전부** 수신 |
+| 3 | 앱 2개 리밸런싱 | ○ | 그룹마다 3:2로 분할 확인. 그룹마다 3개 쪽이 다른 이유: **RangeAssignor**(로그 `protocol='range'`)가 멤버 ID(랜덤 UUID) 정렬 순으로 앞 멤버에게 나머지 파티션을 줌 → 그룹별로 정렬 결과가 달라짐. keyA(p4)는 8080-A·8081-B, keyB(p0)는 8080-B·8081-A → 그룹마다 정확히 한 번. 종료 시 8080이 5개 전부 회수(generation 5) |
+| 3+ | 로그 속 `Found no committed offset` + `Resetting offset ... to 5` | 선생 해설 | earliest인데 0이 아닌 5로 리셋된 이유: 11월 말 메시지가 **retention(7일)으로 삭제** → earliest=latest(p2:5, p3:2). committed offset도 **그룹이 7일 넘게 비어 있어서 만료**(`offsets.retention.minutes`). 오늘 메시지가 온 p0·p4만 새로 커밋됨 |
+| 4 | 수동 커밋 | ○(수정 필요) | 팩토리 Bean 이름 충돌 회피 ○, `Acknowledgment` 사용 ○. 🔴 **그룹 B까지 MANUAL 팩토리 사용** → 과제는 A만. B는 기본(BATCH)으로 둬야 Q1에서 비교 가능 (`containerFactory`·`Acknowledgment` 파라미터 둘 다 제거). 🟡 직접 `new`한 팩토리는 Boot의 `spring.kafka.listener.*` 설정을 안 받음 → `ConcurrentKafkaListenerContainerFactoryConfigurer`. ⚪ Boot에선 `@EnableKafka` 불필요 |
+| 4+ | "받았다고 직접 표시하는 방식?" | ○ | 정확히는 "여기까지 처리 끝, 책갈피 옮겨도 됨" 표시. offset 4를 ack → **5**가 커밋됨(committed offset = 다음에 읽을 위치. `kafka-consumer-groups --describe`에서 p0 CURRENT-OFFSET 13 = 마지막 처리 12 + 1). MANUAL은 poll 묶음 처리 후 커밋, MANUAL_IMMEDIATE는 즉시 |
 
 ---
 
@@ -64,13 +78,13 @@
 | Q1 | key 없이 보내면 골고루 퍼질까? | ○ | 결론(안 퍼짐) 정답. 이유 보완: key가 null이라 해시 불가 → **Sticky Partitioner**가 배치가 찰 때(batch.size 16KB)까지 한 파티션에 몰아 보냄(배치 효율). 데이터가 많아지면 장기적으로는 분산됨. 옛날(2.4 이전)엔 라운드로빈 |
 | Q2 | `--from-beginning` 유무 | △ | offset 관련이라는 방향은 맞음. 오개념 2개: ① console-consumer는 `--group` 없으면 **매번 새 랜덤 그룹** → 책갈피가 없음 → `auto.offset.reset=latest`(지금부터 오는 것만) → 사과/바나나/포도 안 뜸 ② `--from-beginning` = `earliest` = 로그에 남은 **맨 처음 offset부터 전부**("안 읽힌 것부터"가 아님). 또 책갈피가 이미 있는 그룹이면 `--from-beginning`은 무시됨 |
 | Q3 | `__consumer_offsets` | △ | (a)○ 그룹별·토픽별·파티션별 committed offset. (b)△ 토픽마다가 아니라 클러스터에 하나, **처음으로 컨슈머 그룹이 코디네이터를 찾을 때** 자동 생성. (c)✗ **compact** — key(그룹+토픽+파티션)별 최신 offset만 의미 있음. (그룹 offset 만료 `offsets.retention.minutes`=7일은 tombstone으로 처리). (d)✗ `offsets.topic.num.partitions` 기본 50 → hash(group.id)%50 파티션의 리더 브로커가 그 그룹의 **코디네이터** → 부하 분산. 나중에 바꾸면 매핑이 깨지니 처음부터 넉넉히 |
-| Q4 | retention 지났는데 남은 메시지 | ✗ | 삭제는 메시지 단위가 아니라 **세그먼트 단위**, 그리고 **active segment는 절대 삭제 안 됨**. 세그먼트 안의 가장 최신 메시지가 retention을 넘어야 그 세그먼트 통째로 삭제. 오개념: "offset에서 사라진다" → offset 번호는 절대 재배치 안 됨, log start offset만 앞으로 이동 |
+| Q4 | retention 지났는데 남은 메시지 | ✗ | 삭제는 메시지 단위가 아니라 **세그먼트 단위**. 세그먼트 안의 가장 최신 메시지가 retention을 넘어야 그 세그먼트 통째로 삭제. ⚠️ 정정(2026-12-07): 처음에 "active segment는 절대 삭제 안 됨"이라고 설명했으나 **틀림** — active segment도 모든 메시지가 retention을 넘으면 브로커가 빈 세그먼트를 새로 열고(roll) 삭제함. Stage 3에서 11월 말 메시지가 전부 사라진 것(p2 earliest=latest=5)이 증거. 오개념: "offset에서 사라진다" → offset 번호는 절대 재배치 안 됨, log start offset만 앞으로 이동 |
 
 **복습 문제 채점**
 | # | 질문 | 결과 | 피드백 |
 |---|---|---|---|
 | R1 | `--group study` 재실행 시 `--from-beginning` | ○ | 정답. 그룹에 committed offset이 있으면 `auto.offset.reset`(=from-beginning)은 무시 → 딸기·수박만. Q2 오개념 해소 |
-| R2 | 세그먼트 7일 롤 + retention 7일 최악의 경우 | ○ | 정답 약 14일(+ retention 체크 주기 5분). 보충: 시간 기반 롤은 새 메시지가 append될 때 판단되므로 트래픽이 끊기면 더 길어질 수 있음 |
+| R2 | 세그먼트 7일 롤 + retention 7일 최악의 경우 | ○ | 정답 약 14일(+ retention 체크 주기 5분). ~~보충: 트래픽이 끊기면 더 길어질 수 있음~~ → 정정(2026-12-07): 틀림. 트래픽이 끊겨도 active segment의 최신 메시지가 retention을 넘으면 roll 후 삭제되므로 더 길어지지 않음 |
 
 **복습 포인트**: auto.offset.reset(latest/earliest)과 committed offset의 우선순위, 세그먼트 단위 삭제, compaction 용도 → Stage 3(Consumer)에서 다시 나옴
 

@@ -45,7 +45,7 @@ class MessageControllerTest {
     @Test
     @DisplayName("카프카 전송 성공")
     void sendSuccessTest() {
-        SendRequest sendRequest = new SendRequest("user99", "value999");
+        SendRequest sendRequest = new SendRequest("user2", "value2");
         ResponseEntity<Void> entity = restClient.post()
                 .uri("/messages")
                 .body(sendRequest)

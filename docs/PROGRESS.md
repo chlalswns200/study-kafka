@@ -5,17 +5,13 @@
 
 ## 현재 위치
 
-- **진행 중**: Stage 3. Consumer 기초 (④ 문제 풀이 — 과제 0~4 리뷰 완료, 문제 출제, 2026-12-07)
-- **다음 할 일**: 필수 수정(그룹 B를 기본 팩토리로 복귀) → 문제 Q1~Q3(+보너스 Q4) → 채점 → Stage 4
-- **Stage 3 문제 (출제됨, 미제출)**
-  - Q1 🔮 그룹 A에서 `ack.acknowledge()`를 주석 처리 → 메시지 3개 → (a) 실행 중 4번째 메시지는 받나? (b) 앱 재시작하면?
-  - Q2 💬 (a) 처리 전에 커밋 후 처리 중 죽음 (b) 처리 후 커밋 전에 죽음 → 각각 유실/중복? 이름은? (c) 기본 BATCH에서 poll 100건 중 50번째에서 죽으면?
-  - Q3 🔮 그룹 B `@KafkaListener(concurrency = "3")`, 앱 1개 → 파티션 5개 배분과 스레드 이름은? `"6"`이면?
-  - Q4 (보너스) 💬 8080 앱 실행 중 `MessageProducerTest`(@SpringBootTest)를 돌리면 그룹 A·B에 무슨 일이?
+- **진행 중**: Stage 4. 메시지 포맷 & 테스트 (① 개념 설명 전)
+- **다음 할 일**: Stage 4 개념 설명 → JSON 이벤트 송수신 + 통합 테스트
+- **Stage 3 남은 정리**: 그룹 B 리스너에서 `Acknowledgment ack` 파라미터와 `ack.acknowledge()` 제거 (남아 있으면 그룹 B 메시지가 계속 에러 후 스킵됨)
 
 ---
 
-## Stage 3. Consumer 기초 — 🔄 진행 중
+## Stage 3. Consumer 기초 — ✅ 완료 (2026-12-07)
 
 **결과물**: `stage3/consumer/MessageConsumer`(그룹 A·B 리스너, `ConsumerRecord`로 로그), `stage3/config/Stage3KafkaConsumerConfig`(`stage3KafkaListenerContainerFactory`, AckMode.MANUAL), yaml consumer 설정(`auto-offset-reset: earliest`)
 
@@ -27,6 +23,24 @@
 | 3+ | 로그 속 `Found no committed offset` + `Resetting offset ... to 5` | 선생 해설 | earliest인데 0이 아닌 5로 리셋된 이유: 11월 말 메시지가 **retention(7일)으로 삭제** → earliest=latest(p2:5, p3:2). committed offset도 **그룹이 7일 넘게 비어 있어서 만료**(`offsets.retention.minutes`). 오늘 메시지가 온 p0·p4만 새로 커밋됨 |
 | 4 | 수동 커밋 | ○(수정 필요) | 팩토리 Bean 이름 충돌 회피 ○, `Acknowledgment` 사용 ○. 🔴 **그룹 B까지 MANUAL 팩토리 사용** → 과제는 A만. B는 기본(BATCH)으로 둬야 Q1에서 비교 가능 (`containerFactory`·`Acknowledgment` 파라미터 둘 다 제거). 🟡 직접 `new`한 팩토리는 Boot의 `spring.kafka.listener.*` 설정을 안 받음 → `ConcurrentKafkaListenerContainerFactoryConfigurer`. ⚪ Boot에선 `@EnableKafka` 불필요 |
 | 4+ | "받았다고 직접 표시하는 방식?" | ○ | 정확히는 "여기까지 처리 끝, 책갈피 옮겨도 됨" 표시. offset 4를 ack → **5**가 커밋됨(committed offset = 다음에 읽을 위치. `kafka-consumer-groups --describe`에서 p0 CURRENT-OFFSET 13 = 마지막 처리 12 + 1). MANUAL은 poll 묶음 처리 후 커밋, MANUAL_IMMEDIATE는 즉시 |
+
+**문제 1차 채점 (2026-12-07)**
+| # | 질문 | 결과 | 피드백 |
+|---|---|---|---|
+| 필수 수정 | 그룹 B 기본 팩토리 복귀 | △ | `containerFactory`는 뺐지만 **`Acknowledgment` 파라미터를 남김** → BATCH 모드라 주입 불가 → 리스너 호출 전에 예외 → 기본 에러 핸들러가 재시도("Record in retry and not yet recovered") 후 포기·커밋 → 그룹 B가 "안 받은" 것처럼 보임. R1로 직접 원인 찾기 |
+| Q1(a) | ack 안 하면 실행 중 재수신? | ✗ | 예측 "앞의 3개를 또 받음"은 MQ식 사고. Kafka는 **브로커가 안 보낸 걸 다시 밀어주지 않음**. 컨슈머는 메모리 속 **position**에서 이어서 poll → 4번째만 받음. 커밋은 재시작/리밸런스 때 **어디서 다시 시작할지**에만 영향. 실험은 그룹 B 에러에 섞여 불명확 → R2 |
+| Q1(b) | 재시작하면? | ○/△ | 그룹 A 4개 전부 재수신 정답. 그룹 B는 "4개 다 처리"보다는 **재시작 시 아무것도 다시 안 받음**이 핵심 |
+| Q2(a)(b) | 커밋 전/후 장애 | ○ | (a) 유실 (b) 중복 정답 |
+| Q2(c) | 용어 | △ | (a) **at-most-once**(최대 한 번, 유실 가능) (b) **at-least-once**(최소 한 번, 중복 가능). 실무 기본은 at-least-once + 멱등 처리(Stage 6) |
+| Q2(d) | BATCH 100건 중 50번째 장애 | ✗ | "처리됨 ≠ 커밋됨". BATCH는 묶음 **전부** 처리 후 한 번 커밋 → 50번째에서 죽으면 이 묶음은 커밋 0 → **1번째부터** 다시 → 49건 중복. RECORD 모드면 50번째부터 |
+| Q3(a) | concurrency 3 | ○ | 2·2·1 정답(Range: 5÷3=1 나머지 2 → 앞 2명이 1개씩 더). 스레드 이름 미답변: `...Container#N-0-C-1`, `#N-1-C-1`, `#N-2-C-1` (가운데 = concurrency 순번) |
+| Q3(b) | concurrency 6 | ○ | 1개 놂(빈 할당). 파티션 수 = 그룹 병렬 처리 상한 |
+| Q4 | 앱 실행 중 @SpringBootTest | △ | 리밸런스로 파티션 나눠 갖는 것 정답. **결과 누락**: 테스트 컨텍스트의 리스너가 그룹 A·B 멤버로 들어와 일부 파티션을 가져가고, 그 사이 메시지를 **테스트가 처리·커밋** → 실행 중인 앱은 그 메시지를 영영 못 받음(앱 입장에선 유실). 테스트 종료 시 또 리밸런스. 해결은 Stage 4(전용 브로커, 테스트에서 `spring.kafka.listener.auto-startup=false`, 별도 group id) |
+
+**복습 과제 (2026-12-07)**: 앱 재시작으로 로그가 사라져, 학생 요청으로 **선생이 해설**함 (자력 풀이 아님)
+- R1 해설: 그룹 B는 BATCH 모드인데 `Acknowledgment` 파라미터를 요구 → 리스너 메서드 **호출 전** 인자 해석 단계에서 예외(`No Acknowledgment available ... must have a MANUAL AckMode`) → `DefaultErrorHandler`가 해당 offset으로 **seek(되감기)**해서 재시도, 기본 `FixedBackOff(0, 9)` = 총 10번 → 소진 후 "recovered" = **에러 로그만 남기고 건너뜀 + 커밋** → LAG 0인데 처리 로그 없음 = **조용한 유실**. 메시지 내용 자체가 문제(poison pill)라면 재시도는 무의미 → Stage 6(DLT)로 연결
+- R2 해설(예상 결과): ack 주석 → 3개 받음, CURRENT-OFFSET 그대로·LAG 3 → 실행 중 4번째: **4번째만** 받음(position은 메모리에서 전진), LAG 4 → 재시작: 책갈피부터 **4개 전부** 재수신, 그룹 B는 재수신 없음 → 그룹 B 스레드 `#N-0-C-1`, `#N-1-C-1`, `#N-2-C-1`
+- **Stage 6에서 다시 확인할 약점**: 처리됨 ≠ 커밋됨(Q2(d)), position vs committed offset(Q1(a)), 기본 에러 핸들러의 재시도 후 스킵
 
 ---
 

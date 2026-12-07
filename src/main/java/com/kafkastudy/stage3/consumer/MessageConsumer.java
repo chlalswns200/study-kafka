@@ -21,14 +21,13 @@ public class MessageConsumer {
         ack.acknowledge();
     }
 
-    @KafkaListener(topics = "stage2-messages",groupId = "stage3-group-b")
-    public void stage2ConsumerGroupB(ConsumerRecord<String, String> record, Acknowledgment ack) {
+    @KafkaListener(topics = "stage2-messages",groupId = "stage3-group-b",concurrency = "3")
+    public void stage2ConsumerGroupB(ConsumerRecord<String, String> record) {
         String key = record.key();
         int partition = record.partition();
         long offset = record.offset();
         String value = record.value();
 
-        log.info("[MessageConsumer.stage2ConsumerGroupB] key={}, partition={}, offset={}, value={}, ack={}", key, partition, offset, value,ack);
-        ack.acknowledge();
+        log.info("[MessageConsumer.stage2ConsumerGroupB] key={}, partition={}, offset={}, value={}", key, partition, offset, value);
     }
 }

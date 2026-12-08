@@ -4,7 +4,7 @@ import java.time.LocalDateTime;
 import java.util.UUID;
 
 public record OrderCreatedEvent(String eventId, String orderId, String productName
-                              , int quantity, long price, LocalDateTime occurredAt) {
+                              , Integer quantity, Long price, LocalDateTime occurredAt) {
     public static OrderCreatedEvent of(OrderRequest request) {
         return new OrderCreatedEvent(
                 UUID.randomUUID().toString(),

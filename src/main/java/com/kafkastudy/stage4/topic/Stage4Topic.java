@@ -9,7 +9,7 @@ import org.springframework.stereotype.Component;
 public class Stage4Topic {
 
     @Bean
-    public NewTopic stage4Topic() {
+    public NewTopic stage4OrderTopic() {
         return TopicBuilder.name("stage4-orders")
                 .partitions(3)
                 .replicas(1)

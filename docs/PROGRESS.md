@@ -5,8 +5,15 @@
 
 ## 현재 위치
 
-- **진행 중**: Stage 4. 메시지 포맷 & 테스트 (② 코드 적용 — Part A 과제 1~4 리뷰 완료, 2026-12-08)
-- **다음 할 일**: Part A 리뷰 반영(🔴 2개) → 과제 5(Kafka UI 헤더) → Part B 과제 6 → 문제 출제
+- **진행 중**: Stage 4. 메시지 포맷 & 테스트 (④ 문제 풀이 — 과제 1~6 완료, 문제 출제, 2026-12-08)
+- **다음 할 일**: 문제 Q1~Q3(+보너스 Q4) 답변 → 채점 → Stage 5
+- **Stage 4 문제 (출제됨, 미제출)**
+  - Q1 🔮 같은 필드의 `OrderCreatedEvent`를 다른 패키지(`stage4.delivery`)에 복사하고 컨슈머 파라미터를 그걸로 바꾸면? 실제로 서비스가 나뉘면(클래스 자체가 없음)? 해결책 2가지 이상
+  - Q2 🔮 Kafka UI "Produce Message"로 `__TypeId__` 헤더 달고 (a) 모르는 필드 `couponCode` 추가 (b) `price` 누락 (c) `"quantity":"three"` → 각각 결과 예측·실험 (로그 바로 복사)
+  - Q3 💬 (a) 테스트에서 `auto-offset-reset: earliest`가 왜 중요했나 (b) 같은 클래스에 테스트 메서드를 하나 더 추가하면 지금 검증(`count()==1`, `get(0)`)은?
+  - Q4 (보너스) 💬 8080 앱 실행 중 `KafkaTest`를 돌리면 Stage 3 Q4 같은 간섭이 생기나? Stage 2의 `@SpringBootTest` 테스트들은?
+- **과제 5·6 채점 (2026-12-08)**: 과제 5 ○ (Kafka UI에서 JSON value + `__TypeId__: com.kafkastudy.stage4.dto.OrderCreatedEvent` 확인). 과제 6 ○ — `ReceivedOrderStore` 분리(방어적 복사 `List.copyOf` 굿), `@EmbeddedKafka(partitions=3)` + `${spring.embedded.kafka.brokers}`, Awaitility. 선생 실행 결과 통과, `bootstrap.servers = [localhost:63732]`(랜덤 포트 = 임베디드 확인). 학생 로그의 `QuorumController id=0`도 임베디드 증거(Docker 브로커는 id 1). 리뷰: 🟡 `count()==1`·`get(0)`·고정 eventId → 테스트 추가 시 깨지기 쉬움(eventId로 포함 여부 검증 + `@BeforeEach clear()` + UUID) 🟡 `send()` future 무시 → 발행 실패 시 5초 기다린 뒤 엉뚱한 실패 메시지, `get(타임아웃)` 먼저 ⚪ 미사용 import
+- **피드백 반영 확인 (2026-12-08, 커밋 5aa7e51)**: 입력 검증(`spring-boot-starter-validation` + `@Valid` + `@NotBlank`/`@Positive` 등) ○, `Instant` ○, `@PreDestroy`로 `kafkaTemplate.destroy()` ○. 수신 목록은 별도 Store 대신 **컨슈머 안의 private 리스트**로 구현 → 테스트에서 꺼낼 방법(getter)이 없음, 매 메시지마다 리스트 전체를 로그로 찍음(계속 커짐). `KafkaTest`의 9092 고정 포트는 그대로 → 과제 6에서 정리
 - **Part A 리뷰 (2026-12-08)** — 결과물: `stage4/dto/OrderCreatedEvent`·`OrderRequest`, `stage4/producer/Stage4Producer`, `stage4/consumer/Stage4Consumer`, `stage4/controller/Stage4MessageController`(`POST /orders`), `stage4/topic/Stage4Topic`, `test/stage4/kafka/KafkaTest`(빈 껍데기)
   - 잘한 점: `@KafkaListener(properties)`로 이 리스너만 JacksonJsonDeserializer ○, JSON 템플릿을 Bean 아닌 필드로 ○, key=orderId ○, `OrderCreatedEvent.of(request)`로 eventId·시각 서버 생성 ○, Stage 3 그룹 B `Acknowledgment` 제거 ○. 브로커 확인: `__TypeId__:com.kafkastudy.stage4.dto.OrderCreatedEvent` 헤더 + JSON value, 그룹 LAG 0
   - 🔴 입력 검증 없음: 브로커의 offset 0 메시지가 **orderId·상품·수량·가격 전부 null, key=null** → 깨진 이벤트가 그대로 발행됨. key가 null이면 Sticky Partitioner → 주문별 순서 보장 깨짐. 최소 orderId 필수 검증(400 응답)

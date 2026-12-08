@@ -1,6 +1,8 @@
 package com.kafkastudy.stage4.consumer;
 
 import com.kafkastudy.stage4.dto.OrderCreatedEvent;
+import com.kafkastudy.stage4.store.ReceivedOrderStore;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.springframework.kafka.annotation.KafkaListener;
@@ -10,9 +12,10 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 @Slf4j
 @Component
+@RequiredArgsConstructor
 public class Stage4Consumer {
 
-    private final CopyOnWriteArrayList<OrderCreatedEvent> orderCreatedEvents = new CopyOnWriteArrayList<>();
+    private final ReceivedOrderStore orderStore;
 
     @KafkaListener(
             topics = "stage4-orders",
@@ -24,8 +27,7 @@ public class Stage4Consumer {
     public void stage4OrderConsumerGroup(ConsumerRecord<String, OrderCreatedEvent> record) {
         log.info("[MessageConsumer.stage4OrderConsumerGroup] key={}, partition={}, offset={}", record.key(), record.partition(), record.offset());
         OrderCreatedEvent order = record.value();
-        orderCreatedEvents.add(order);
+        orderStore.add(order);
         log.info("[MessageConsumer.stage4OrderConsumerGroup] 결제 성공 order={}", order);
-        log.info("[MessageConsumer.stage4OrderConsumerGroup] 결제 목록 orders={}", orderCreatedEvents);
     }
 }

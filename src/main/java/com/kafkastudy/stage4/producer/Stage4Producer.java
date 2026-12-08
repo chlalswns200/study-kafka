@@ -1,6 +1,7 @@
 package com.kafkastudy.stage4.producer;
 
 import com.kafkastudy.stage4.dto.OrderCreatedEvent;
+import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -37,5 +38,12 @@ public class Stage4Producer {
         });
 
         return future;
+    }
+
+    @PreDestroy
+    public void cleanup() {
+        if (this.kafkaTemplate != null) {
+            this.kafkaTemplate.destroy();
+        }
     }
 }

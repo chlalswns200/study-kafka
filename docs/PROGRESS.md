@@ -5,8 +5,16 @@
 
 ## 현재 위치
 
-- **진행 중**: Stage 4. 메시지 포맷 & 테스트 (② 코드 적용 — 개념 설명 완료, 2026-12-07)
-- **다음 할 일**: Part A(과제 1~5) → Part B(과제 6) → 코드 리뷰 → 문제 출제
+- **진행 중**: Stage 4. 메시지 포맷 & 테스트 (② 코드 적용 — Part A 과제 1~4 리뷰 완료, 2026-12-08)
+- **다음 할 일**: Part A 리뷰 반영(🔴 2개) → 과제 5(Kafka UI 헤더) → Part B 과제 6 → 문제 출제
+- **Part A 리뷰 (2026-12-08)** — 결과물: `stage4/dto/OrderCreatedEvent`·`OrderRequest`, `stage4/producer/Stage4Producer`, `stage4/consumer/Stage4Consumer`, `stage4/controller/Stage4MessageController`(`POST /orders`), `stage4/topic/Stage4Topic`, `test/stage4/kafka/KafkaTest`(빈 껍데기)
+  - 잘한 점: `@KafkaListener(properties)`로 이 리스너만 JacksonJsonDeserializer ○, JSON 템플릿을 Bean 아닌 필드로 ○, key=orderId ○, `OrderCreatedEvent.of(request)`로 eventId·시각 서버 생성 ○, Stage 3 그룹 B `Acknowledgment` 제거 ○. 브로커 확인: `__TypeId__:com.kafkastudy.stage4.dto.OrderCreatedEvent` 헤더 + JSON value, 그룹 LAG 0
+  - 🔴 입력 검증 없음: 브로커의 offset 0 메시지가 **orderId·상품·수량·가격 전부 null, key=null** → 깨진 이벤트가 그대로 발행됨. key가 null이면 Sticky Partitioner → 주문별 순서 보장 깨짐. 최소 orderId 필수 검증(400 응답)
+  - 🔴 `ReceivedOrderStore` 미구현 → Part B 테스트에 필요
+  - 🟡 `LocalDateTime` → `Instant` 권장: 시간대 정보가 없어 서버/서비스 간 해석이 달라질 수 있음 (JSON에도 `2026-12-08T14:48:19` 처럼 오프셋 없이 나감)
+  - 🟡 `new KafkaTemplate(factory, overrides)`는 내부에 **별도 ProducerFactory 복사본(=별도 KafkaProducer)**을 만들지만 Bean이 아니라 종료 시 `destroy()`가 호출 안 됨 → 버퍼에 남은 메시지가 종료 시 유실될 수 있음. `@PreDestroy`에서 `kafkaTemplate.destroy()`
+  - 🟡 `KafkaTest`의 `brokerProperties`에 `localhost:9092` 고정 → Docker Kafka와 포트 충돌, 격리 목적에 어긋남. 고정 포트 대신 `spring.kafka.bootstrap-servers=${spring.embedded.kafka.brokers}`
+  - ⚪ 이벤트(서비스 간 계약)와 API 요청 DTO를 같은 `dto` 패키지에 둠 → `event` 패키지 분리 권장(문제에서 다룰 타입 헤더 이슈와 연결). `Stage4Topic`은 `@Component`보다 `@Configuration`이 관례. 컨슈머 로그 라벨 `[MessageConsumer...]`/"결제 성공" 복붙 흔적
   - 환경 확인: 메인 클래스패스는 **Jackson 3만** 있음 → `JacksonJsonSerializer`/`JacksonJsonDeserializer` 사용 (구 `JsonSerializer`는 Jackson 2용). 테스트엔 `@EmbeddedKafka`(spring-kafka-test), Awaitility 4.3 있음. Testcontainers는 없음
   - 과제 1: `stage4.event.OrderCreatedEvent` record (eventId, orderId, productName, quantity, price, occurredAt)
   - 과제 2: `Stage4KafkaConfig` — `stage4-orders` 토픽(파티션 3)

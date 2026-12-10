@@ -5,13 +5,41 @@
 
 ## 현재 위치
 
-- **진행 중**: Stage 4. 메시지 포맷 & 테스트 (④ 문제 풀이 — 과제 1~6 완료, 문제 출제, 2026-12-08)
-- **다음 할 일**: 문제 Q1~Q3(+보너스 Q4) 답변 → 채점 → Stage 5
-- **Stage 4 문제 (출제됨, 미제출)**
-  - Q1 🔮 같은 필드의 `OrderCreatedEvent`를 다른 패키지(`stage4.delivery`)에 복사하고 컨슈머 파라미터를 그걸로 바꾸면? 실제로 서비스가 나뉘면(클래스 자체가 없음)? 해결책 2가지 이상
-  - Q2 🔮 Kafka UI "Produce Message"로 `__TypeId__` 헤더 달고 (a) 모르는 필드 `couponCode` 추가 (b) `price` 누락 (c) `"quantity":"three"` → 각각 결과 예측·실험 (로그 바로 복사)
-  - Q3 💬 (a) 테스트에서 `auto-offset-reset: earliest`가 왜 중요했나 (b) 같은 클래스에 테스트 메서드를 하나 더 추가하면 지금 검증(`count()==1`, `get(0)`)은?
-  - Q4 (보너스) 💬 8080 앱 실행 중 `KafkaTest`를 돌리면 Stage 3 Q4 같은 간섭이 생기나? Stage 2의 `@SpringBootTest` 테스트들은?
+- **진행 중**: Stage 5. 클러스터 & Producer 신뢰성 (① 개념 설명 전)
+- **다음 할 일**: Stage 5 개념 설명 → Docker Compose를 브로커 3대로 확장
+- **Stage 4에서 남은 확인(선택)**: 복구 후 8080 앱에 `POST /orders` 1건 보내서 수신 확인 (복구 뒤 Docker 토픽에 새 메시지가 없었음)
+
+---
+
+## Stage 4. 메시지 포맷 & 테스트 — ✅ 완료 (2026-12-10)
+
+**복습 과제 채점 (2026-12-10)**
+
+| # | 과제 | 결과 | 피드백 |
+|---|---|---|---|
+| R1 | 멈춘 컨슈머 복구 | ○ | P0 책갈피 3 / LAG 0 확인. "1000개가 오면 말이 안 된다" 정답. 보충: 데이터를 수정하는 게 아니라 **건너뛰는 것**(메시지는 수정 불가) → 그 메시지는 처리 안 된 채 유실, 앱도 내려야 하고, 복구 전까지 다른 파티션도 멈춤 → Stage 6 |
+| R2-1 | 테스트 메서드 추가 | ○ | 실패 정답(같은 컨텍스트의 Store를 공유해서 쌓임). 수정 방법은 해설: eventId를 UUID로 + "이 eventId가 들어 있는가"로 검증 |
+| R2-2 | Stage 2 테스트 간섭 | ○/△ | 결론 정답. 이유 보완: send 때문이 아니라 `@SpringBootTest`가 **리스너까지 띄워서** 9092의 같은 그룹에 들어가기 때문. 그래서 Producer를 Mock으로 바꿔 아무것도 안 보내는 `MessageControllerTest`도 간섭함 |
+
+- **Stage 4 문제 1차 채점 (2026-12-10)** — 선생이 복사본 프로젝트 + 임베디드 브로커로 재현해서 확인
+
+| # | 질문 | 결과 | 피드백 |
+|---|---|---|---|
+| Q1(a) | 다른 패키지 타입으로 받기 | ○ | 예측·이유 모두 정답(헤더의 타입과 받는 타입이 다름) |
+| Q1(b) | 실험 | △ | 실패한 것은 맞지만 붙인 로그의 `sun.misc.Unsafe` WARNING은 원인이 아님(JDK 25 경고, 무해). 진짜 에러: `ConsumerRecord`로 받으면 `ClassCastException`(메서드 진입 후 `record.value()`에서), 이벤트로 바로 받으면 `Cannot convert from [dto...] to [delivery...]`. 둘 다 **재시도 없이 1번 만에 건너뛰고 커밋**(재시도해도 소용없는 예외로 분류) |
+| Q1(c) | 클래스가 아예 없음 | ○ | `Class not found`. 단 (b)와 달리 건너뛰지 못하고 **무한 반복** |
+| Q1(d) | 해결책 | ○ | 2개 제시: ① 문자열 + ObjectMapper ② 헤더 없이 `spring.json.value.default.type`. 보충: 헤더가 있으면 헤더가 우선 → `use.type.headers=false`도 함께(재현으로 동작 확인). yaml 전역이면 앱 전체가 한 타입이 되므로 리스너 `properties`에. ③ `spring.json.type.mapping` |
+| Q2(a) | 모르는 필드 추가 | ✗(예측) | 컨슈머도 **정상 처리**, 모르는 필드는 무시 |
+| Q2(b) | price 누락 | ○ | 정상 처리되고 `price=null`. API의 `@Valid`를 거치지 않으므로 컨슈머도 null 대비 필요 |
+| Q2(c) | 타입 불일치 | ○ | 역직렬화 실패. "offset이 안 바뀌나 보다" 추측 **정답**: P0 CURRENT 2 / END 3 / LAG 1. 재현에서 약 25초 동안 4만 번 이상 반복, 같은 컨슈머가 맡은 **다른 파티션도 멈춤** |
+| Q2 공통 | 발송은 왜 성공? | 해설 | 브로커는 value를 byte[]로만 봄 → 내용 검증 없음. "발송 성공 ≠ 처리 가능" |
+| Q3(a) | earliest인 이유 | △ | "항상 offset을 초기화"가 아니라 **책갈피가 없을 때만** 적용. `latest`면 파티션 할당 전에 발행된 메시지를 지나쳐서 실패 — 메시지 1건이어도 발생(개수 문제 아님). Stage 1 Q2부터 반복되는 약점 |
+| Q3(b) | 테스트 추가 시 | 미답변 | → R2 |
+| Q4 | KafkaTest 간섭 | ○/미답변 | 전반부 정답(별도 브로커·포트). Stage 2 테스트 부분 미답변 → R2 |
+
+- **Stage 6에서 이어질 내용**: 리스너 안의 예외는 건너뛰기(조용한 유실), **역직렬화 예외는 무한 루프** → `ErrorHandlingDeserializer` + DLT
+- **정정 ① (선생)**: `LocalDateTime` → `Instant` 변경은 **호환성을 깨는 스키마 변경**이었음. 토픽 P2 offset 0·1은 `Z` 없는 시각이라, 새 그룹이 earliest로 읽으면 P2에서도 무한 루프(재현 확인). 기존 그룹은 이미 지나가서 영향 없음
+- **정정 ② (선생)**: "MySQL이 없으면 앱이 안 뜬다"고 안내했으나, 재현 때 DB 로그인이 실패(`Access denied`)했는데도 컨텍스트는 정상 기동함
 - **과제 5·6 채점 (2026-12-08)**: 과제 5 ○ (Kafka UI에서 JSON value + `__TypeId__: com.kafkastudy.stage4.dto.OrderCreatedEvent` 확인). 과제 6 ○ — `ReceivedOrderStore` 분리(방어적 복사 `List.copyOf` 굿), `@EmbeddedKafka(partitions=3)` + `${spring.embedded.kafka.brokers}`, Awaitility. 선생 실행 결과 통과, `bootstrap.servers = [localhost:63732]`(랜덤 포트 = 임베디드 확인). 학생 로그의 `QuorumController id=0`도 임베디드 증거(Docker 브로커는 id 1). 리뷰: 🟡 `count()==1`·`get(0)`·고정 eventId → 테스트 추가 시 깨지기 쉬움(eventId로 포함 여부 검증 + `@BeforeEach clear()` + UUID) 🟡 `send()` future 무시 → 발행 실패 시 5초 기다린 뒤 엉뚱한 실패 메시지, `get(타임아웃)` 먼저 ⚪ 미사용 import
 - **피드백 반영 확인 (2026-12-08, 커밋 5aa7e51)**: 입력 검증(`spring-boot-starter-validation` + `@Valid` + `@NotBlank`/`@Positive` 등) ○, `Instant` ○, `@PreDestroy`로 `kafkaTemplate.destroy()` ○. 수신 목록은 별도 Store 대신 **컨슈머 안의 private 리스트**로 구현 → 테스트에서 꺼낼 방법(getter)이 없음, 매 메시지마다 리스트 전체를 로그로 찍음(계속 커짐). `KafkaTest`의 9092 고정 포트는 그대로 → 과제 6에서 정리
 - **Part A 리뷰 (2026-12-08)** — 결과물: `stage4/dto/OrderCreatedEvent`·`OrderRequest`, `stage4/producer/Stage4Producer`, `stage4/consumer/Stage4Consumer`, `stage4/controller/Stage4MessageController`(`POST /orders`), `stage4/topic/Stage4Topic`, `test/stage4/kafka/KafkaTest`(빈 껍데기)
@@ -29,7 +57,6 @@
   - 과제 4: `OrderEventConsumer` — `@KafkaListener(properties = {...})`로 이 리스너만 `JacksonJsonDeserializer` + trusted packages. `ReceivedOrderStore`(스레드 안전 리스트)에 저장
   - 과제 5: Kafka UI에서 value(JSON)와 headers(`__TypeId__`) 확인
   - 과제 6: `@EmbeddedKafka` + `@SpringBootTest(properties = "spring.kafka.bootstrap-servers=${spring.embedded.kafka.brokers}")` + Awaitility로 발행→수신 검증. Docker Kafka 끈 상태로도 통과해야 함 (MySQL은 필요)
-- **Stage 3 남은 정리**: 그룹 B 리스너에서 `Acknowledgment ack` 파라미터와 `ack.acknowledge()` 제거 (남아 있으면 그룹 B 메시지가 계속 에러 후 스킵됨)
 
 ---
 

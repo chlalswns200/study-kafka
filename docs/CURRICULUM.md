@@ -257,7 +257,7 @@
 - [x] Stage 1. 핵심 개념
 - [x] Stage 2. Producer 기초
 - [x] Stage 3. Consumer 기초
-- [ ] Stage 4. 메시지 포맷 & 테스트
+- [x] Stage 4. 메시지 포맷 & 테스트
 - [ ] Stage 5. 클러스터 & Producer 신뢰성
 - [ ] Stage 6. Consumer 신뢰성 & 에러 처리
 - [ ] Stage 7. 순서 보장 & 파티션 설계

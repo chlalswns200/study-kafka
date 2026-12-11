@@ -5,9 +5,14 @@
 
 ## 현재 위치
 
-- **진행 중**: Stage 5. 클러스터 & Producer 신뢰성 (① 개념 설명 전)
-- **다음 할 일**: Stage 5 개념 설명 → Docker Compose를 브로커 3대로 확장
-- **Stage 4에서 남은 확인(선택)**: 복구 후 8080 앱에 `POST /orders` 1건 보내서 수신 확인 (복구 뒤 Docker 토픽에 새 메시지가 없었음)
+- **진행 중**: Stage 5. 클러스터 & Producer 신뢰성 (② 코드 적용 — 개념 설명 완료, 2026-12-10)
+- **다음 할 일**: 과제 1~4 → 리뷰 → 문제 출제(유실 실험 포함)
+  - 과제 1: `docker-compose.cluster.yaml` — controller 1대(id 100) + 브로커 3대(id 1~3, 외부 포트 9092·9093·9094) + Kafka UI(8989). 기존 1대 구성은 `docker compose stop`으로 멈추기(`down`은 컨테이너와 데이터가 삭제됨). yaml `bootstrap-servers`에 3개 주소
+  - 과제 2: `stage5` 패키지 — `stage5-messages` 토픽(파티션 3, 복제 3, `min.insync.replicas=2`), acks별(`0`/`1`/`all`) `KafkaTemplate` 3개, `POST /stage5/messages` (`{"key","value","acks"}`)
+  - 과제 3: 🔮 리더 브로커 1대 정지 → 리더·ISR 변화, 전송 가능 여부 → 재시작 후 변화
+  - 과제 4: 🔮 브로커 2대 정지 → acks별 결과·걸린 시간·offset 표 채우기
+- **구성 메모**: 컨트롤러를 분리한 이유는 브로커 2대를 꺼도 리더/ISR 관리가 계속되게 하기 위함(겸임 3대면 2대 정지 시 컨트롤러 과반도 무너짐). 이 구성에서 컨트롤러는 1대뿐이라 단일 장애점 → 운영에서는 3대 이상. describe는 꺼질 일 없는 `controller` 컨테이너에서 실행
+- **참고**: 복제 3 토픽 Bean 때문에 브로커 1대 환경(기존 compose, `KafkaTest`)에서는 `InvalidReplicationFactorException` 로그가 남지만 앱과 테스트는 동작함. `KafkaTest`의 5초 제한은 PC가 느리면 실패할 수 있음 → 10초 권장
 
 ---
 

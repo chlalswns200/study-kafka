@@ -5,8 +5,14 @@
 
 ## 현재 위치
 
-- **진행 중**: Stage 5. 클러스터 & Producer 신뢰성 (② 코드 적용 — 개념 설명 완료, 2026-12-10)
-- **다음 할 일**: 과제 1~4 → 리뷰 → 문제 출제(유실 실험 포함)
+- **진행 중**: Stage 5. 클러스터 & Producer 신뢰성 (③ 과제 리뷰 — 과제 2 필수 수정 후 과제 4 재실험, 2026-12-14)
+- **다음 할 일**: 과제 2 🔴 수정 → 과제 4 다시(표에 걸린 시간까지) → 추가 관찰 🔮 → 문제 출제(유실 실험 포함)
+- **과제 리뷰 (2026-12-14)**
+  - 과제 1 ○ 클러스터 기동, yaml `bootstrap-servers` 3개
+  - 과제 2 🔴 Producer 3개가 각자 `DefaultKafkaProducerFactory`를 새로 만들고 접속 주소를 **1개씩만**(acks=0→9092, 1→9093, all→9094) 넣음 → 그 브로커가 꺼진 뒤 처음 만들어진 Producer는 클러스터를 못 찾음(메타데이터 대기 `max.block.ms` 60초 후 실패). Stage 4처럼 공용 `ProducerFactory` + `Map.of(ACKS…)` 덮어쓰기로 바꾸면 yaml의 주소 3개를 물려받음 🔴 `producerRecord.partition()`은 **보낼 때 지정한** 파티션(지정 안 해서 null) → `recordMetadata.partition()` 🟡 팩토리가 Bean이 아니라 종료 시 Producer가 안 닫힘(Stage 4의 `@PreDestroy`) 🟡 같은 코드 3벌 → 클래스 1개 + `Map<String, KafkaTemplate>` 🟡 acks 검증 없음("2"·"ALL"도 all로 감) ⚪ 생성자 파라미터 `KafkaTemplate` 미사용, `sendA()`·미사용 import
+  - 과제 3 ○ 리더 2 확인, acks=all 성공 예측 정답(ISR 2 ≥ 최소 2), offset 1·70ms. 리더는 3으로 넘어감. 재시작 직후 리더는 안 돌아오고 시간이 지나 2로 복귀 = **선호 리더 선출**(Replicas 목록 첫 번째가 선호 리더, `auto.leader.rebalance.enable=true`, 기본 300초마다 점검). 쏟아진 로그는 꺼진 브로커에 재접속을 시도하는 WARN(정상)
+  - 과제 4 (kafka1·kafka3 정지, kafka2가 모든 파티션 리더): acks=0 실패 → 원인은 acks가 아니라 접속 주소(9092=kafka1). "0은 확인 안 하니 무조건 성공해야" 추론 **정답**(선생 실험에서 1대만 살아 있어도 성공, offset=-1). acks=1 성공 offset 2. acks=all 실패는 결과는 맞지만 **9094(kafka3)도 꺼져 있어** 같은 접속 문제일 수 있음 → 수정 후 `NOT_ENOUGH_REPLICAS` WARN 반복으로 실패하는지 재확인
+  - 선생 확인: acks=1 메시지(offset 2)는 kafka2 로그 파일에는 있으나 **컨슈머가 읽을 수 있는 끝(High Watermark)은 2** → 지금 Kafka UI/컨슈머에 안 보임. 다음 관찰 과제로 출제
   - 과제 1: `docker-compose.cluster.yaml` — controller 1대(id 100) + 브로커 3대(id 1~3, 외부 포트 9092·9093·9094) + Kafka UI(8989). 기존 1대 구성은 `docker compose stop`으로 멈추기(`down`은 컨테이너와 데이터가 삭제됨). yaml `bootstrap-servers`에 3개 주소
   - 과제 2: `stage5` 패키지 — `stage5-messages` 토픽(파티션 3, 복제 3, `min.insync.replicas=2`), acks별(`0`/`1`/`all`) `KafkaTemplate` 3개, `POST /stage5/messages` (`{"key","value","acks"}`)
   - 과제 3: 🔮 리더 브로커 1대 정지 → 리더·ISR 변화, 전송 가능 여부 → 재시작 후 변화

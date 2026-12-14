@@ -5,8 +5,15 @@
 
 ## 현재 위치
 
-- **진행 중**: Stage 5. 클러스터 & Producer 신뢰성 (③ 과제 리뷰 — 과제 2 필수 수정 후 과제 4 재실험, 2026-12-14)
-- **다음 할 일**: 과제 2 🔴 수정 → 과제 4 다시(표에 걸린 시간까지) → 추가 관찰 🔮 → 문제 출제(유실 실험 포함)
+- **진행 중**: Stage 5. 클러스터 & Producer 신뢰성 (④ 문제 풀이 — 문제 출제, 2026-12-14)
+- **다음 할 일**: 문제 Q1~Q3(+보너스 Q4) 답변 → 채점
+- **Stage 5 문제 (출제됨, 미제출)**
+  - Q1 🔮 숨은 메시지: kafka1·kafka3 정지 상태에서 P0 로그 파일엔 offset 0~4(5건)가 있지만 컨슈머가 읽을 수 있는 끝은 3 → (a) Kafka UI P0 메시지 수 (b) kafka1·kafka3 시작 후 (c) 왜 숨기나
+  - Q2 🔮 유실 만들기: `stage5-unclean` 토픽(replica-assignment 1:2:3, min.insync.replicas=1, unclean.leader.election.enable=true) → kafka3·kafka2 정지 → kafka1에 acks=all 전송 → kafka1 kill → kafka2만 시작 → 리더·메시지 → 전부 시작 후 메시지 → (d) unclean=false라면?
+  - Q3 💬 결제 토픽 설정(RF·min.insync·acks·unclean) 고르기 + 복제 3에 min.insync=3이면?
+  - Q4 (보너스) 🔍 acks=0·1 Producer는 멱등성이 켜졌나? 로그의 `Instantiated an idempotent producer` 확인
+- **과제 2 재리뷰·과제 4 재실험 (2026-12-14, 커밋 6446436)**: 공용 설정 복사 ○, `Map<String, KafkaTemplate>` ○, `@Pattern` 검증 ○, `recordMetadata.partition()` ○, `@PreDestroy` ○. 🟡 `new KafkaTemplate<>(new DefaultKafkaProducerFactory<>(props))`는 `destroy()`가 팩토리를 안 닫음(spring-kafka 4.1.2 소스: overrides로 만든 경우에만 닫음) → `new KafkaTemplate<>(공용팩토리, Map.of(...))`로. ⚪ 컨트롤러 미사용 import, 미사용 `producerRecord`. 과제 4: acks=0 ○ 290ms offset -1(응답을 안 기다리므로), acks=1 ○ 128ms offset 4, acks=all ○ 소문자로 재전송 → 10543ms 후 `전송 실패`(예상대로 delivery.timeout 10초). 🟡 `ex.getMessage()`는 겉포장 `Failed to send`만 보여 줌 → 진짜 원인은 `getCause()`(`TimeoutException: Expiring 1 record(s)`), 예외 객체를 통째로 로그에 넘기기
+- **추가 관찰 결과**: 학생 스크린샷(offset 2 보임)은 16:42 kafka1·kafka3 재시작 후(16:50 재정지 전) 화면이라 이미 복제가 끝난 상태였음 → Q1로 다시 관찰
 - **과제 리뷰 (2026-12-14)**
   - 과제 1 ○ 클러스터 기동, yaml `bootstrap-servers` 3개
   - 과제 2 🔴 Producer 3개가 각자 `DefaultKafkaProducerFactory`를 새로 만들고 접속 주소를 **1개씩만**(acks=0→9092, 1→9093, all→9094) 넣음 → 그 브로커가 꺼진 뒤 처음 만들어진 Producer는 클러스터를 못 찾음(메타데이터 대기 `max.block.ms` 60초 후 실패). Stage 4처럼 공용 `ProducerFactory` + `Map.of(ACKS…)` 덮어쓰기로 바꾸면 yaml의 주소 3개를 물려받음 🔴 `producerRecord.partition()`은 **보낼 때 지정한** 파티션(지정 안 해서 null) → `recordMetadata.partition()` 🟡 팩토리가 Bean이 아니라 종료 시 Producer가 안 닫힘(Stage 4의 `@PreDestroy`) 🟡 같은 코드 3벌 → 클래스 1개 + `Map<String, KafkaTemplate>` 🟡 acks 검증 없음("2"·"ALL"도 all로 감) ⚪ 생성자 파라미터 `KafkaTemplate` 미사용, `sendA()`·미사용 import

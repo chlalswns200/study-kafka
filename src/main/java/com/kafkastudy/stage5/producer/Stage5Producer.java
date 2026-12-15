@@ -11,6 +11,7 @@ import org.springframework.kafka.core.ProducerFactory;
 import org.springframework.kafka.support.SendResult;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -23,6 +24,7 @@ import static com.kafkastudy.stage5.topic.Stage5Topic.STAGE5_TOPIC_NAME;
 public class Stage5Producer {
 
     private final Map<String, KafkaTemplate<String, String>> templates = new HashMap<>();
+    private final List<DefaultKafkaProducerFactory<String, String>> factories = new ArrayList<>();
 
     public Stage5Producer(ProducerFactory<String, String> defaultProducerFactory) {
         for (String ack : List.of("0", "1", "all")) {
@@ -38,7 +40,10 @@ public class Stage5Producer {
         configProps.put(ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, "3000");
         configProps.put(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, "10000");
 
-        return new KafkaTemplate<>(new DefaultKafkaProducerFactory<>(configProps));
+        DefaultKafkaProducerFactory<String, String> factory = new DefaultKafkaProducerFactory<>(configProps);
+        factories.add(factory);
+
+        return new KafkaTemplate<>(factory);
     }
 
     public CompletableFuture<SendResult<String, String>> send(String key, String value, String ack) {
@@ -59,8 +64,8 @@ public class Stage5Producer {
                 log.info("[Stage5Producer] 전송 성공 - acks={}, partition={}, offset={}, 소요시간={}ms",
                         ack, recordMetadata.partition(), recordMetadata.offset(), elapsedMs);
             } else {
-                log.error("[Stage5Producer] 전송 실패 - acks={}, 소요시간={}ms, error={}",
-                        ack, elapsedMs, ex.getMessage());
+                log.error("[Stage5Producer] 전송 실패 - acks={}, 소요시간={}ms",
+                        ack, elapsedMs, ex);
             }
         });
 
@@ -70,5 +75,6 @@ public class Stage5Producer {
     @PreDestroy
     public void cleanup() {
         templates.values().forEach(KafkaTemplate::destroy);
+        factories.forEach(DefaultKafkaProducerFactory::destroy);
     }
 }

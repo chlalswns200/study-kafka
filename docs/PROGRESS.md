@@ -5,13 +5,32 @@
 
 ## 현재 위치
 
-- **진행 중**: Stage 5. 클러스터 & Producer 신뢰성 (④ 문제 풀이 — 문제 출제, 2026-12-14)
-- **다음 할 일**: 문제 Q1~Q3(+보너스 Q4) 답변 → 채점
-- **Stage 5 문제 (출제됨, 미제출)**
-  - Q1 🔮 숨은 메시지: kafka1·kafka3 정지 상태에서 P0 로그 파일엔 offset 0~4(5건)가 있지만 컨슈머가 읽을 수 있는 끝은 3 → (a) Kafka UI P0 메시지 수 (b) kafka1·kafka3 시작 후 (c) 왜 숨기나
+- **진행 중**: Stage 6. Consumer 신뢰성 & 에러 처리 (① 개념 설명 전)
+- **다음 할 일**: Stage 6 개념 설명. 지금 Docker는 `docker-compose.cluster.yaml`(브로커 3대) 구성
+- **Stage 6에서 다룰 약점 모음**: 처리됨 ≠ 커밋됨, position vs committed offset, 재시도 후 건너뛰기(조용한 유실), **역직렬화 예외 무한 루프** → `ErrorHandlingDeserializer` + DLT
+
+---
+
+## Stage 5. 클러스터 & Producer 신뢰성 — ✅ 완료 (2026-12-15)
+
+**복습 과제 채점 (2026-12-15)**
+
+| # | 과제 | 결과 | 피드백 |
+|---|---|---|---|
+| R1 | 코드 마무리 | ○ | 팩토리를 리스트로 들고 있다가 `@PreDestroy`에서 직접 `destroy()` → 동작함(선생 제안과 다른 방법이지만 OK). 실패 로그에 예외 객체 전달 ○. 컴파일 확인. ⚪ 이제 `KafkaTemplate::destroy`는 중복, 미사용 `producerRecord`·컨트롤러 미사용 import 남음 |
+| R2-1 | kafka3 정지 | ○ | ISR 2 ≥ 2 |
+| R2-2 | kafka2도 정지 | ○ | acks=all 실패, acks=1 성공이지만 HW가 안 올라 안 보임(Q1에서 직접 확인) |
+| R2-3 | 성공 메시지가 사라지려면 | △ | "사라질 수 없지 않나" → 일반적인 장애로는 거의 맞음. 정답: 그 메시지를 가진 **2대의 데이터가 동시에 망가져야** 함(디스크 고장, 같은 랙/전원 동시 정전 — Kafka는 매 메시지 디스크 fsync 대신 복제를 믿음 → 그래서 운영은 브로커를 다른 랙/AZ에 분산), 또는 누가 unclean을 켜는 경우. 정밀화: unclean=false = "뒤처진 복제본이 리더가 되는 것을 막는 옵션", 잘라내기(truncation)는 그 결과 |
+| R2-4 | min.insync 2인 이유 | ○ | 1대 장애·롤링 업데이트에도 쓰기가 멈추지 않으면서, 성공 메시지는 항상 2대 이상에 있음 |
+
+- **Stage 5 문제 (채점 완료, 2026-12-15)**
+  - Q1 채점(2026-12-15): (a) ✗ "늘어난다" 예측. 결과는 acks=1 3건(offset 5~7) 성공에도 P0 끝이 5에서 멈춤. 오해 포인트: kafka1·3은 P1·P2 리더이기도 하지만 **P0의 팔로워**이기도 함(Replicas 2,3,1) → P0 ISR이 {2}로 줄어듦. (b) ○ 재시작 후 8로 증가(복제 완료). (c) ○ "복제가 끝나야 HW가 올라간다" 정답. 보충: Kafka 4.x(ELR)는 ISR이 min.insync.replicas 미만이면 HW를 안 올림. 숨기는 이유 = 컨슈머가 본 메시지는 리더가 바뀌어도 살아남아야 함(안 그러면 읽은 메시지가 사라지고 같은 offset에 다른 메시지가 들어옴). "acks=1 성공 ≠ 안전하게 저장" → Q2로 연결
   - Q2 🔮 유실 만들기: `stage5-unclean` 토픽(replica-assignment 1:2:3, min.insync.replicas=1, unclean.leader.election.enable=true) → kafka3·kafka2 정지 → kafka1에 acks=all 전송 → kafka1 kill → kafka2만 시작 → 리더·메시지 → 전부 시작 후 메시지 → (d) unclean=false라면?
+  - Q2 채점(2026-12-15): (a) ○ ISR {1} ≥ min.insync 1 → acks=all 성공. (b) 리더 2 ○ / "first, important 둘 다" ✗ → kafka2는 important 전에 꺼져서 없었음, unclean 선출 = ISR 밖의 뒤처진 복제본을 리더로. (c) ✗ "돌아올 것" → kafka1 브로커 로그로 확인: 시작 시 `initial high watermark 2`(important까지 확정으로 알고 있었음) → 새 리더 2를 따라가며 `Truncating to offset 1` = 자기 로그를 리더에 맞춰 **삭제**. 지금은 선호 리더로 리더 1 복귀했지만 이미 사라짐. 결론: acks=all "성공" + 유실 = min.insync=1과 unclean=true의 합작. (d) △ 리더 예측 ✗("kafka2가 최신이라 리더") → kafka2는 important가 없는 뒤처진 복제본이고 ISR 밖이라 리더 불가 → **Leader: none**, 보내기·읽기 모두 불가, kafka1이 돌아오면 important 그대로 보존(선생 사전 실험 c-min1 토픽에서 확인: Leader none / Isr 비어 있음 / Elr 1 → kafka1 복귀 후 ACKSALL 남아 있음). 결제엔 false 정답. 보충: false의 대가 = **가용성**(그동안 파티션 정지), true가 나은 곳 = 로그·클릭 수집처럼 몇 건 잃어도 멈추는 게 더 나쁜 데이터
   - Q3 💬 결제 토픽 설정(RF·min.insync·acks·unclean) 고르기 + 복제 3에 min.insync=3이면?
   - Q4 (보너스) 🔍 acks=0·1 Producer는 멱등성이 켜졌나? 로그의 `Instantiated an idempotent producer` 확인
+  - Q3 채점(2026-12-15): (a) 복제 3 ○ / **min.insync 3 ✗** → 자기 (b) 답과 모순(1대만 꺼져도 쓰기 전부 실패, 롤링 재시작·업그레이드 때마다 장애). 정답 2: acks=all 성공 메시지는 항상 2대 이상에 있음 → 사라지려면 그 2대가 동시에 죽어야 함 / acks=all ○ / unclean=false ○. 보충: Producer 쪽도 실패 콜백 처리(실패를 무시하면 거기서 유실, Stage 2) + 멱등성. (b) ○ 1대 정지 → ISR 2 < 3 → NOT_ENOUGH_REPLICAS. 정밀화: ISR은 "켜져 있는"이 아니라 "리더를 따라잡고 있는" 복제본
+  - Q4 채점: 관찰 ○ producer-3(acks=all)에만 찍힘. 이유 △ "오프셋 검사"가 아니라 **Producer ID + 파티션별 시퀀스 번호**로 브로커가 중복을 거름. acks=all에만 켜지는 이유: 리더 혼자 저장(acks=1)하면 리더 교체 때 시퀀스 기록이 사라질 수 있어 보장 불가 → `enable.idempotence`를 직접 안 정하면 acks가 all이 아닐 때 조용히 꺼짐, 직접 true + acks=1이면 시작 시 ConfigException
 - **과제 2 재리뷰·과제 4 재실험 (2026-12-14, 커밋 6446436)**: 공용 설정 복사 ○, `Map<String, KafkaTemplate>` ○, `@Pattern` 검증 ○, `recordMetadata.partition()` ○, `@PreDestroy` ○. 🟡 `new KafkaTemplate<>(new DefaultKafkaProducerFactory<>(props))`는 `destroy()`가 팩토리를 안 닫음(spring-kafka 4.1.2 소스: overrides로 만든 경우에만 닫음) → `new KafkaTemplate<>(공용팩토리, Map.of(...))`로. ⚪ 컨트롤러 미사용 import, 미사용 `producerRecord`. 과제 4: acks=0 ○ 290ms offset -1(응답을 안 기다리므로), acks=1 ○ 128ms offset 4, acks=all ○ 소문자로 재전송 → 10543ms 후 `전송 실패`(예상대로 delivery.timeout 10초). 🟡 `ex.getMessage()`는 겉포장 `Failed to send`만 보여 줌 → 진짜 원인은 `getCause()`(`TimeoutException: Expiring 1 record(s)`), 예외 객체를 통째로 로그에 넘기기
 - **추가 관찰 결과**: 학생 스크린샷(offset 2 보임)은 16:42 kafka1·kafka3 재시작 후(16:50 재정지 전) 화면이라 이미 복제가 끝난 상태였음 → Q1로 다시 관찰
 - **과제 리뷰 (2026-12-14)**

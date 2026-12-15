@@ -5,9 +5,14 @@
 
 ## 현재 위치
 
-- **진행 중**: Stage 6. Consumer 신뢰성 & 에러 처리 (① 개념 설명 전)
-- **다음 할 일**: Stage 6 개념 설명. 지금 Docker는 `docker-compose.cluster.yaml`(브로커 3대) 구성
-- **Stage 6에서 다룰 약점 모음**: 처리됨 ≠ 커밋됨, position vs committed offset, 재시도 후 건너뛰기(조용한 유실), **역직렬화 예외 무한 루프** → `ErrorHandlingDeserializer` + DLT
+- **진행 중**: Stage 6. Consumer 신뢰성 & 에러 처리 (Part A ② 코드 적용 — 개념 설명 완료, 2026-12-15)
+- **구성**: Part A = 재시도·DLT·역직렬화 실패 / Part B = 멱등 컨슈머(eventId + MySQL 유니크 키)·`max.poll.interval.ms`
+- **다음 할 일**: Part A 과제 1~4 → 리뷰 → Part B
+  - 과제 1: `stage6-orders`(P3, RF3, min.insync 2) + `stage6-orders-dlt`(**P3**, RF3), 이벤트 `Stage6OrderEvent(eventId, orderId, quantity)`, JSON Producer + `POST /stage6/orders`(eventId는 UUID)
+  - 과제 2: 전용 컨테이너 팩토리 — `DefaultErrorHandler(DeadLetterPublishingRecoverer(JSON 템플릿 1개), FixedBackOff(1000, 2))` + `addNotRetryableExceptions(IllegalArgumentException)`. 리스너(group `stage6-order-group`): `ErrorHandlingDeserializer` + delegate `JacksonJsonDeserializer` + trusted packages + `spring.json.value.default.type`. orderId가 `fail`로 시작 → `IllegalStateException`, quantity ≤ 0 → `IllegalArgumentException`
+  - 과제 3: DLT 리스너(group `stage6-dlt-group`, String) — value + 헤더 `kafka_dlt-exception-cause-fqcn`(문자열), `kafka_dlt-original-offset`(8바이트 long → `ByteBuffer.wrap(..).getLong()`) 로그
+  - 과제 4: 🔮 표 — 정상 / `fail-1` / quantity 0 / 콘솔로 깨진 JSON(`"quantity":"three"`) + 그 뒤 정상 1건: 호출 횟수·간격·DLT 여부·DLT value
+- **선생 사전 검증 (2026-12-15, 복사본 + 임베디드 브로커)**: spring-kafka 4.1.2 기본 DLT 이름 = `원래토픽-dlt`(3.x의 `.DLT` 아님), **같은 파티션 번호**로 보냄. FixedBackOff(1000, 2) → 총 3번 호출(약 1초 간격) 후 DLT. 재시도 제외 예외는 1번 호출 후 바로 DLT. 깨진 JSON은 리스너 호출 없이 바로 DLT, 뒤 메시지 정상 처리(무한 루프 해결). DLT 템플릿이 JSON 하나뿐이면 깨진 메시지 value가 **base64 문자열**로 저장됨(`"eyJldmVudElk..."`) → `Map<Class<?>, KafkaOperations>`로 `byte[]`는 `ByteArraySerializer` 템플릿에 맡기면 원문 그대로. 헤더 `__TypeId__` 없는 메시지는 `spring.json.value.default.type`으로 처리됨
 
 ---
 

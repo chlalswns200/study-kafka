@@ -1,0 +1,34 @@
+package com.kafkastudy.stage6.config;
+
+import com.kafkastudy.stage6.event.Stage6OrderEvent;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
+import org.springframework.kafka.core.ConsumerFactory;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
+import org.springframework.kafka.listener.DefaultErrorHandler;
+import org.springframework.util.backoff.FixedBackOff;
+
+@Configuration
+public class Stage6OrderConsumerConfig {
+
+    @Bean
+    public ConcurrentKafkaListenerContainerFactory<String, Stage6OrderEvent> stage6KafkaListener(
+            ConsumerFactory<String, Stage6OrderEvent> consumerFactory,
+            KafkaTemplate<String, Stage6OrderEvent> kafkaTemplate) {
+
+        ConcurrentKafkaListenerContainerFactory<String, Stage6OrderEvent> factory =
+                new ConcurrentKafkaListenerContainerFactory<>();
+        factory.setConsumerFactory(consumerFactory);
+
+        DeadLetterPublishingRecoverer recoverer = new DeadLetterPublishingRecoverer(kafkaTemplate);
+        FixedBackOff backOff = new FixedBackOff(1000L, 2L);
+
+        DefaultErrorHandler errorHandler = new DefaultErrorHandler(recoverer, backOff);
+        errorHandler.addNotRetryableExceptions(IllegalArgumentException.class);
+
+        factory.setCommonErrorHandler(errorHandler);
+        return factory;
+    }
+}

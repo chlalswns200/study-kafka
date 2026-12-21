@@ -5,13 +5,22 @@
 
 ## 현재 위치
 
-- **진행 중**: Stage 6. Consumer 신뢰성 & 에러 처리 (Part A ② 코드 적용 — 개념 설명 완료, 2026-12-15)
+- **진행 중**: Stage 6. Consumer 신뢰성 & 에러 처리 (Part A ③ 과제 1~4 채점 — 마무리 3개 남음, 2026-12-21)
 - **구성**: Part A = 재시도·DLT·역직렬화 실패 / Part B = 멱등 컨슈머(eventId + MySQL 유니크 키)·`max.poll.interval.ms`
 - **다음 할 일**: Part A 과제 1~4 → 리뷰 → Part B
   - 과제 1: `stage6-orders`(P3, RF3, min.insync 2) + `stage6-orders-dlt`(**P3**, RF3), 이벤트 `Stage6OrderEvent(eventId, orderId, quantity)`, JSON Producer + `POST /stage6/orders`(eventId는 UUID)
   - 과제 2: 전용 컨테이너 팩토리 — `DefaultErrorHandler(DeadLetterPublishingRecoverer(JSON 템플릿 1개), FixedBackOff(1000, 2))` + `addNotRetryableExceptions(IllegalArgumentException)`. 리스너(group `stage6-order-group`): `ErrorHandlingDeserializer` + delegate `JacksonJsonDeserializer` + trusted packages + `spring.json.value.default.type`. orderId가 `fail`로 시작 → `IllegalStateException`, quantity ≤ 0 → `IllegalArgumentException`
   - 과제 3: DLT 리스너(group `stage6-dlt-group`, String) — value + 헤더 `kafka_dlt-exception-cause-fqcn`(문자열), `kafka_dlt-original-offset`(8바이트 long → `ByteBuffer.wrap(..).getLong()`) 로그
   - 과제 4: 🔮 표 — 정상 / `fail-1` / quantity 0 / 콘솔로 깨진 JSON(`"quantity":"three"`) + 그 뒤 정상 1건: 호출 횟수·간격·DLT 여부·DLT value
+- **과제 1·2 중간 리뷰 (2026-12-16, 커밋 b160932)**: 토픽 2개(DLT도 P3) ○, Producer(Stage 4 방식 덮어쓰기 + key=orderId + 실패 로그에 ex) ○, `FixedBackOff(1000L, 2L)` + `addNotRetryableExceptions` ○, `ErrorHandlingDeserializer` 설정 ○
+  - 🔴 리스너에 `containerFactory` 지정 없음 → 기본 팩토리(Stage 3의 10번 시도 후 건너뛰기)를 씀, 만든 에러 핸들러·DLT가 동작 안 함
+  - 🔴 DLPR에 주입받은 `KafkaTemplate`은 Spring Boot 기본 템플릿 = yaml의 **StringSerializer**(제네릭 `<String, Stage6OrderEvent>`는 컴파일러용일 뿐) → 선생 재현: `SerializationException: Can't convert value of class ...Event to ... StringSerializer` → `Dead-letter publication ... failed` → **DLT 발행 실패 시 그 레코드를 다시 재시도** → 3번 시도·발행 실패를 끝없이 반복, 뒤 메시지 전부 막힘(25초 동안 30회 호출). JSON 직렬화 템플릿을 직접 만들어 넘겨야 함
+  - 🟡 `spring.json.trusted.packages=*` → 아무 클래스나 역직렬화 허용, `com.kafkastudy.*`로 ⚪ `Stage6OrderDto`의 eventId는 서버가 만들므로 불필요. 검증 추가 시 quantity에 `@Positive`는 넣지 말 것(0 실험 필요) ⚪ 미사용 import(`OrderCreatedEvent`, `RequiredArgsConstructor`, `NoArgsConstructor`) ⚪ quantity가 `Integer`라 null이면 `<= 0` 비교에서 NPE(재시도 대상)
+- **과제 3·4 채점 (2026-12-21)**: 중간 리뷰 🔴 2개(containerFactory 연결, JSON 템플릿)·trusted packages·DTO 수정 ○, 과제 3 DLT 리스너(원인 예외·원래 offset) ○. ⚪ 미사용 import(`OrderCreatedEvent`, `RequiredArgsConstructor`) 남음
+  - 과제 4 (브로커의 원본 → DLT 기록 시각 차이로 확인): ① 정상 ○ / ② `fail-1` ✗ "재시도 없이 바로" → 실제 **2.57초** 후 DLT = 1초 간격 2번 재시도(총 3번 호출) / ③ quantity 0 ✗ "1초 간격 재시도" → 실제 **0.03초** 후 DLT = 재시도 없음. **②와 ③을 서로 바꿔 이해**, 결과도 "맞는 것 같다"고 넘어감 → 로그 줄 수를 세는 습관 필요 / ④ 깨진 JSON △ 안 막힌다 ○, "재시도한다" ✗(역직렬화 예외는 기본 재시도 제외, 리스너 호출 0번)
+  - ④의 "이어서 정상 1건"은 API가 아니라 콘솔에 입력됨 → 첫 `:`에서 잘려 key=`{"orderId"`, value=`"A-9","quantity":1}`인 깨진 메시지로 P2에 들어가 역시 DLT행 → 같은 파티션의 뒤 메시지 처리는 아직 직접 확인 못 함(전 파티션 LAG 0)
+  - ④-b 미답변: DLT value가 base64 문자열(`"eyJldmVudElk..."`)로 저장됨
+- **마무리 3개**: (1) ②③ 다시 보내 WARN 로그 줄 수·간격 세기 (2) DLT에 깨진 원문이 그대로 남게 수정(`Map<Class<?>, KafkaOperations<?, ?>>`: `byte[]` → `ByteArraySerializer` 템플릿, `Object` → JSON 템플릿, 순서 유지되는 `LinkedHashMap`) (3) 깨진 메시지는 콘솔, 정상 메시지는 **API**로 보내 재확인
 - **선생 사전 검증 (2026-12-15, 복사본 + 임베디드 브로커)**: spring-kafka 4.1.2 기본 DLT 이름 = `원래토픽-dlt`(3.x의 `.DLT` 아님), **같은 파티션 번호**로 보냄. FixedBackOff(1000, 2) → 총 3번 호출(약 1초 간격) 후 DLT. 재시도 제외 예외는 1번 호출 후 바로 DLT. 깨진 JSON은 리스너 호출 없이 바로 DLT, 뒤 메시지 정상 처리(무한 루프 해결). DLT 템플릿이 JSON 하나뿐이면 깨진 메시지 value가 **base64 문자열**로 저장됨(`"eyJldmVudElk..."`) → `Map<Class<?>, KafkaOperations>`로 `byte[]`는 `ByteArraySerializer` 템플릿에 맡기면 원문 그대로. 헤더 `__TypeId__` 없는 메시지는 `spring.json.value.default.type`으로 처리됨
 
 ---

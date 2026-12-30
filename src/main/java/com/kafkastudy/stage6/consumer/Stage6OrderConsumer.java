@@ -1,11 +1,13 @@
 package com.kafkastudy.stage6.consumer;
 
-import com.kafkastudy.stage4.dto.OrderCreatedEvent;
+import com.kafkastudy.stage6.entity.Stage6Payment;
 import com.kafkastudy.stage6.event.Stage6OrderEvent;
+import com.kafkastudy.stage6.service.Stage6Service;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.header.Header;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.support.KafkaHeaders;
 import org.springframework.stereotype.Component;
@@ -18,7 +20,10 @@ import static com.kafkastudy.stage6.config.Stage6Topic.STAGE_6_ORDER_TOPIC;
 
 @Slf4j
 @Component
+@RequiredArgsConstructor
 public class Stage6OrderConsumer {
+
+    private final Stage6Service stage6Service;
 
 
     @KafkaListener(
@@ -51,7 +56,16 @@ public class Stage6OrderConsumer {
             throw new IllegalArgumentException("수량은 1 이상이어야 합니다: quantity=" + order.quantity());
         }
 
-        log.info("[Stage6OrderConsumer.stage6OrderConsumerGroup] 결제 성공 order={}", order);
+        if (order.eventId() == null) {
+            throw new IllegalArgumentException("등록된 eventId가 없습니다.");
+        }
+
+        try {
+            Stage6Payment savedPayment = stage6Service.savePaymentEvent(order.eventId(), order.orderId(), order.quantity());
+            log.info("[Stage6OrderConsumer.stage6OrderConsumerGroup] 결제 성공 savedPayment={}", savedPayment);
+        } catch (DataIntegrityViolationException e) {
+            log.info("[Stage6OrderConsumer.stage6OrderConsumerGroup] 중복 건너뜀");
+        }
     }
 
     @KafkaListener(

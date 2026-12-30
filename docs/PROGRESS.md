@@ -5,9 +5,34 @@
 
 ## 현재 위치
 
-- **진행 중**: Stage 6. Consumer 신뢰성 & 에러 처리 (Part A ③ 과제 1~4 채점 — 마무리 3개 남음, 2026-12-21)
+- **진행 중**: Stage 6. Consumer 신뢰성 & 에러 처리 (④ 문제 풀이 — 문제 출제, 2026-12-30)
 - **구성**: Part A = 재시도·DLT·역직렬화 실패 / Part B = 멱등 컨슈머(eventId + MySQL 유니크 키)·`max.poll.interval.ms`
-- **다음 할 일**: Part A 과제 1~4 → 리뷰 → Part B
+- **다음 할 일**: Stage 6 문제 Q2~Q4 답변 → 채점
+- **Stage 6 문제 (Q1 채점 완료, Q2~Q4 미제출)**
+  - Q1 채점(2026-12-30) ○○○: 호출 1번 / 두 테이블 그대로 / DLT 안 감 모두 정답. 브로커 확인: 책갈피 9→8→9, 중복 로그와 같은 초에 커밋(재시도 없음), DLT 개수 변화 없음. 용어 정리: 막아 준 "KEY"는 메시지 key(A-1)가 아니라 **eventId 유니크 키**
+  - Q2 🔍 API로 orderId 없는 주문 `{"quantity":2}` → 리스너 로그·결제 줄 수·DLT → 무엇이 문제이고 어떻게 고칠까
+  - Q3 💬 (a) 중복 예외를 `@Transactional` 메서드 안에서 잡으면? (b) `stage6_processed_event`의 PK를 자동 증가 대신 `@Id String eventId`로 하고 `save()`하면?
+  - Q4 💬 DLT에 결제 메시지 100건(버그 때문 95건, 깨진 JSON 5건) → 버그 수정 후 재처리 설계
+  - 선생용 ⚠️ 스포일러: Q2는 `order_id` NOT NULL 위반도 `DataIntegrityViolationException`이라 "중복 건너뜀"으로 유실됨(복사본에서 확인). 저장 전 검증 + 유니크 위반인지 구분
+- **B-2 수정·결제 복구 확인 (2026-12-30)**: PK `id`, `@Transactional`, 리스너 catch 모두 ○. 책갈피 9→8→9, DLT 추가 없음, 두 테이블 1줄씩 증가(학생 확인) = 유실됐던 `5b87361a-…` 복구 성공
+- **Part B 과제 내용**
+  - B-1: 테이블 2개(`stage6_payment`, `stage6_processed_event` — event_id UNIQUE NOT NULL) + 엔티티/리포지토리. 먼저 **중복 방지 없이** 결제만 저장 → 같은 eventId를 콘솔로 2번 보내 결제 2줄 확인
+  - B-2: 서비스 `@Transactional` 하나에서 처리 기록 저장 → 결제 저장. `DataIntegrityViolationException`은 **리스너에서** 잡아 "중복 건너뜀" 로그. eventId null이면 `IllegalArgumentException`
+  - B-3: 🔮 앱 끄고 P0 책갈피를 `--shift-by -1`로 되돌려 진짜 재배달 만들기
+  - B-4: 🔮 리스너에 `max.poll.interval.ms=10000`, orderId `slow`면 저장 후 15초 sleep → 호출 횟수·결제 줄 수
+- **Part B 1차 채점 (2026-12-30)**
+  - B-1 ○ dup-1 결제 2줄 확인
+  - B-2 △ 유니크 키로 중복 결제는 막음. 🔴 ① 엔티티 PK 필드가 `key`인데 테이블 컬럼은 `id` → `findByEventId` SELECT가 실패 ② 서비스에 `@Transactional` 없음 → 처리 기록만 저장되고 결제는 없는 상태로 남음 ③ 리스너에서 `DataIntegrityViolationException`을 안 잡음 → 중복이 3번 재시도 후 DLT로
+  - ①+② 때문에 **새 결제가 유실됨**: API로 보낸 `5b87361a-…`(P0 offset 8)가 DLT로 감. 선생 재현(H2 + MySQL 방언): 1번째 호출 SELECT 실패 → processed=1, payment=0 → 2·3번째는 "중복" 예외 → DLT. ①·②를 고친 버전은 processed=1, payment=1. ⚠️ ③만 고치면 이 유실이 "중복 건너뜀" 로그로 숨겨짐
+  - ⚪ `stage6PaymentRepository.findByEventId` 확인은 불필요(판정은 유니크 키), 결제가 2줄인 dup-1에서는 Optional 조회 자체가 예외. 로그용 `@ToString`
+  - B-3 △ 재배달 자체는 확인됨(DLT P0 offset 3·4에 같은 이벤트, 앱 재시작 직후). "DLT 리스너는 DB에 저장 안 함" ○. 기대 결과: 리스너 1번 호출 → 중복 건너뜀, 결제 1줄, DLT로 안 감
+  - B-4 해설로 대체(실험 안 함)
+- **선생 사전 검증 (2026-12-30, 복사본 + 임베디드 브로커 + H2 메모리 DB) ⚠️ 스포일러**
+  - 자동 증가 id + event_id 유니크 + 리스너에서 catch → 2번 와도 결제 1줄
+  - eventId를 `@Id`로 쓰고 `save()` → 예외 없이 결제 2줄(직접 정한 id는 merge로 동작: 조회 후 있으면 그대로 통과)
+  - `@Transactional` 안에서 catch → `UnexpectedRollbackException`(이미 rollback-only) → 재시도 3번 후 DLT
+  - poll 간격 초과: 하트비트 스레드가 그룹 탈퇴 → 처리 끝나도 커밋 실패 → 재배달. 멱등이면 2번째에 바로 건너뛰고 끝(결제 1줄), 아니면 끝없이 반복(약 34초에 결제 3줄)
+- **Part A 과제 내용 (완료)**
   - 과제 1: `stage6-orders`(P3, RF3, min.insync 2) + `stage6-orders-dlt`(**P3**, RF3), 이벤트 `Stage6OrderEvent(eventId, orderId, quantity)`, JSON Producer + `POST /stage6/orders`(eventId는 UUID)
   - 과제 2: 전용 컨테이너 팩토리 — `DefaultErrorHandler(DeadLetterPublishingRecoverer(JSON 템플릿 1개), FixedBackOff(1000, 2))` + `addNotRetryableExceptions(IllegalArgumentException)`. 리스너(group `stage6-order-group`): `ErrorHandlingDeserializer` + delegate `JacksonJsonDeserializer` + trusted packages + `spring.json.value.default.type`. orderId가 `fail`로 시작 → `IllegalStateException`, quantity ≤ 0 → `IllegalArgumentException`
   - 과제 3: DLT 리스너(group `stage6-dlt-group`, String) — value + 헤더 `kafka_dlt-exception-cause-fqcn`(문자열), `kafka_dlt-original-offset`(8바이트 long → `ByteBuffer.wrap(..).getLong()`) 로그
@@ -20,7 +45,11 @@
   - 과제 4 (브로커의 원본 → DLT 기록 시각 차이로 확인): ① 정상 ○ / ② `fail-1` ✗ "재시도 없이 바로" → 실제 **2.57초** 후 DLT = 1초 간격 2번 재시도(총 3번 호출) / ③ quantity 0 ✗ "1초 간격 재시도" → 실제 **0.03초** 후 DLT = 재시도 없음. **②와 ③을 서로 바꿔 이해**, 결과도 "맞는 것 같다"고 넘어감 → 로그 줄 수를 세는 습관 필요 / ④ 깨진 JSON △ 안 막힌다 ○, "재시도한다" ✗(역직렬화 예외는 기본 재시도 제외, 리스너 호출 0번)
   - ④의 "이어서 정상 1건"은 API가 아니라 콘솔에 입력됨 → 첫 `:`에서 잘려 key=`{"orderId"`, value=`"A-9","quantity":1}`인 깨진 메시지로 P2에 들어가 역시 DLT행 → 같은 파티션의 뒤 메시지 처리는 아직 직접 확인 못 함(전 파티션 LAG 0)
   - ④-b 미답변: DLT value가 base64 문자열(`"eyJldmVudElk..."`)로 저장됨
-- **마무리 3개**: (1) ②③ 다시 보내 WARN 로그 줄 수·간격 세기 (2) DLT에 깨진 원문이 그대로 남게 수정(`Map<Class<?>, KafkaOperations<?, ?>>`: `byte[]` → `ByteArraySerializer` 템플릿, `Object` → JSON 템플릿, 순서 유지되는 `LinkedHashMap`) (3) 깨진 메시지는 콘솔, 정상 메시지는 **API**로 보내 재확인
+- **마무리 3개 확인 (2026-12-22)** — 학생 코드(커밋 d2f4822)를 복사본 + 임베디드 브로커로 실행
+  - DLT 템플릿을 타입별 `LinkedHashMap`(`byte[]` → `ByteArraySerializer`, `Object` → JSON)으로 수정 ○ → 깨진 JSON이 **원문 그대로** DLT에 저장됨
+  - 리스너 호출 횟수: `fail-1` **3번**(약 1초 간격), quantity 0 **1번**, 깨진 JSON **0번**, 그 뒤 같은 파티션의 정상 메시지는 처리됨 ○
+  - 실제 클러스터에서도 깨진 메시지(P1 offset 1) 뒤의 정상 메시지(offset 2)가 처리되고 LAG 0. 단 수정 코드로 보낸 메시지는 아직 없음(DLT에는 수정 전 base64 값만 있음) → 앱 켤 때 깨진 메시지 1건으로 확인 권장
+  - 관찰: `fail-1`(P0)이 1초 쉬는 동안 **P1의 A-2도 기다림** = 블로킹 재시도는 같은 컨슈머 스레드의 다른 파티션까지 늦춤 → `@RetryableTopic`(논블로킹 재시도)의 필요성
 - **선생 사전 검증 (2026-12-15, 복사본 + 임베디드 브로커)**: spring-kafka 4.1.2 기본 DLT 이름 = `원래토픽-dlt`(3.x의 `.DLT` 아님), **같은 파티션 번호**로 보냄. FixedBackOff(1000, 2) → 총 3번 호출(약 1초 간격) 후 DLT. 재시도 제외 예외는 1번 호출 후 바로 DLT. 깨진 JSON은 리스너 호출 없이 바로 DLT, 뒤 메시지 정상 처리(무한 루프 해결). DLT 템플릿이 JSON 하나뿐이면 깨진 메시지 value가 **base64 문자열**로 저장됨(`"eyJldmVudElk..."`) → `Map<Class<?>, KafkaOperations>`로 `byte[]`는 `ByteArraySerializer` 템플릿에 맡기면 원문 그대로. 헤더 `__TypeId__` 없는 메시지는 `spring.json.value.default.type`으로 처리됨
 
 ---
